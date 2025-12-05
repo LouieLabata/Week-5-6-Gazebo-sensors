@@ -33,6 +33,14 @@
         <child_frame_id>base_footprint</child_frame_id>
         <odom_publish_frequency>30</odom_publish_frequency> <!-- from <update_rate>-->
 
+        <!-- ========================================================= -->
+        <!-- FIX: ADDING NON-ZERO COVARIANCE FOR EKF STABILITY -->
+        <!-- A 3x3 diagonal matrix for X, Y, Z linear velocity (most plugins only use X) -->
+        <odom_covariance_linear>0.001 0.0 0.0 0.0 0.001 0.0 0.0 0.0 0.001</odom_covariance_linear>
+        <!-- A 3x3 diagonal matrix for roll, pitch, yaw angular velocity (most plugins only use Z) -->
+        <odom_covariance_angular>0.001 0.0 0.0 0.0 0.001 0.0 0.0 0.0 0.001</odom_covariance_angular>
+        <!-- ========================================================= -->
+
     </plugin>
 
     <plugin
@@ -83,6 +91,31 @@
       <topic>imu</topic>
       <enable_metrics>true</enable_metrics>
       <gz_frame_id>imu_link</gz_frame_id>
+      
+      <!-- ========================================================= -->
+      <!-- FIX: ADDING NON-ZERO COVARIANCE NOISE FOR EKF STABILITY -->
+      <noise type="gaussian">
+          <!-- Standard deviations and bias for rate (angular velocity) -->
+          <rate>
+              <mean>0.0</mean>
+              <stddev>0.0002</stddev>
+              <bias_mean>0.0075</bias_mean>
+              <bias_stddev>0.005</bias_stddev>
+          </rate>
+          <!-- Standard deviations and bias for accel (linear acceleration) -->
+          <accel>
+              <mean>0.0</mean>
+              <stddev>0.017</stddev>
+              <bias_mean>0.1</bias_mean>
+              <bias_stddev>0.001</bias_stddev>
+          </accel>
+          <!-- 3x3 covariance matrix for angular velocity (roll, pitch, yaw) -->
+          <angular_velocity_covariance>0.0002 0 0 0 0.0002 0 0 0 0.0002</angular_velocity_covariance>
+          <!-- 3x3 covariance matrix for linear acceleration (X, Y, Z) -->
+          <linear_acceleration_covariance>0.01 0 0 0 0.01 0 0 0 0.01</linear_acceleration_covariance>
+      </noise>
+      <!-- ========================================================= -->
+
     </sensor>
   </gazebo>
 

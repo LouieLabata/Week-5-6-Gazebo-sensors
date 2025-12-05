@@ -6,6 +6,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, Command
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
+# CRITICAL FIX IMPORT: Import ParameterValue
+from launch_ros.parameter_descriptions import ParameterValue 
 
 def generate_launch_description():
 
@@ -87,6 +89,8 @@ def generate_launch_description():
         executable="create",
         arguments=[
             "-name", "mogi_bot",
+            # FIX: The create service expects the model description to be on the "robot_description" topic, 
+            # which is published by the robot_state_publisher. The -topic argument is correct here.
             "-topic", "robot_description",
             "-x", LaunchConfiguration('x'), "-y", LaunchConfiguration('y'), "-z", "0.5", "-Y", LaunchConfiguration('yaw')  # Initial spawn position
         ],
@@ -95,7 +99,7 @@ def generate_launch_description():
             {'use_sim_time': LaunchConfiguration('use_sim_time')},
         ]
     )
-    # # Node to bridge /cmd_vel and /odom
+    
     gz_bridge_node = Node(
         package="ros_gz_bridge",
         executable="parameter_bridge",
@@ -105,7 +109,6 @@ def generate_launch_description():
             "/odom@nav_msgs/msg/Odometry@gz.msgs.Odometry",
             "/joint_states@sensor_msgs/msg/JointState@gz.msgs.Model",
             "/tf@tf2_msgs/msg/TFMessage@gz.msgs.Pose_V",
-            #"/camera/image@sensor_msgs/msg/Image@gz.msgs.Image",
             "/camera/camera_info@sensor_msgs/msg/CameraInfo@gz.msgs.CameraInfo",
             "/imu@sensor_msgs/msg/Imu@gz.msgs.IMU",
             "/navsat@sensor_msgs/msg/NavSatFix@gz.msgs.NavSat",
@@ -119,26 +122,6 @@ def generate_launch_description():
             {'use_sim_time': LaunchConfiguration('use_sim_time')},
         ]
     )
-
-    # Node to bridge /cmd_vel and /odom
-    # gz_bridge_node = Node(
-    #     package="ros_gz_bridge",
-    #     executable="parameter_bridge",
-    #     arguments=[
-    #         "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
-    #         "/cmd_vel@geometry_msgs/msg/Twist@gz.msgs.Twist",
-    #         "/odom@nav_msgs/msg/Odometry@gz.msgs.Odometry",
-    #         "/joint_states@sensor_msgs/msg/JointState@gz.msgs.Model",
-    #         "/tf@tf2_msgs/msg/TFMessage@gz.msgs.Pose_V",
-    #         #"/camera/image@sensor_msgs/msg/Image@gz.msgs.Image",
-    #         "/camera/camera_info@sensor_msgs/msg/CameraInfo@gz.msgs.CameraInfo",
-    #         "imu@sensor_msgs/msg/Imu@gz.msgs.IMU",
-    #     ],
-    #     output="screen",
-    #     parameters=[
-    #         {'use_sim_time': LaunchConfiguration('use_sim_time')},
-    #     ]
-    # )
 
     # Node to bridge camera image with image_transport and compressed_image_transport
     gz_image_bridge_node = Node(
@@ -166,13 +149,20 @@ def generate_launch_description():
         ]
     )
 
+    # FIX: Wrap the Command substitution in ParameterValue(..., value_type=str)
+    robot_description_content = ParameterValue(
+        Command(['xacro', ' ', urdf_file_path]),
+        value_type=str
+    )
+
     robot_state_publisher_node = Node(
         package='robot_state_publisher',
         executable='robot_state_publisher',
         name='robot_state_publisher',
         output='screen',
         parameters=[
-            {'robot_description': Command(['xacro', ' ', urdf_file_path]),
+            # Use the fixed ParameterValue object here
+            {'robot_description': robot_description_content,
              'use_sim_time': LaunchConfiguration('use_sim_time')},
         ],
         remappings=[
