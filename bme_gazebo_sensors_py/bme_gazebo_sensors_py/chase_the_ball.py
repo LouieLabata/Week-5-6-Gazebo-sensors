@@ -48,9 +48,9 @@ class ImageSubscriber(Node):
             self.latest_frame = self.bridge.imgmsg_to_cv2(msg, "bgr8")
 
     # Add small images to the top row of the main image
-    def add_small_pictures(self, img, small_images, size=(160, 120)):
+    def add_small_pictures(self, img, small_images, size=(80, 60)):
 
-        x_base_offset = 40
+        x_base_offset = 20
         y_base_offset = 10
 
         x_offset = x_base_offset
@@ -64,7 +64,6 @@ class ImageSubscriber(Node):
             img[y_offset: y_offset + size[1], x_offset: x_offset + size[0]] = small
 
             x_offset += size[0] + x_base_offset
-
         return img
 
     def display_image(self):
