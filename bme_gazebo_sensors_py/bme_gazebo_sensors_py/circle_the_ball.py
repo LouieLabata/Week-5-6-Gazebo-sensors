@@ -2,7 +2,7 @@ import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import PointStamped, Twist
 import tf2_ros
-from tf2_geometry_msgs.tf2_geometry_msgs import do_transform_pose
+from tf2_geometry_msgs.tf2_geometry_msgs import do_transform_point
 import numpy as np
 import transforms3d.euler as euler
 
@@ -70,11 +70,15 @@ class CircleTheBall(Node):
         # If we haven’t seen the ball recently, stop the robot
         now = self.get_clock().now()
         if self.last_ball is None or self.last_ball_time is None:
+            self.get_logger().warn(f"Ball pose not received")
+
             self.cmd_pub.publish(twist)
             return
 
         dt = (now - self.last_ball_time).nanoseconds * 1e-9
         if dt > self.ball_timeout:
+            self.get_logger().warn(f"Ball pose not received")
+
             # Ball lost: stop
             self.cmd_pub.publish(twist)
             return
@@ -88,12 +92,18 @@ class CircleTheBall(Node):
             #   x - forward for depth
             #   y - for left right centering
 
-            trans = self.tf_buffer.lookup_transform('base_link', 'odom', rclpy.time.Time()).transform
-            x = trans.translation.x
-            y = trans.translation.y
+            # Get the transformation from self.last_ball.header.frame_id to base_link
+            # NOTE! We must use the time the point was measured (self.last_ball.header.stamp)
+            trans = self.tf_buffer.lookup_transform('base_link', self.last_ball.header.frame_id, self.last_ball.header.stamp)
+
+            # Transform the last_ball PointStamp from self.last_ball.header.frame_id frame to base_link frame
+            point_in_target: PointStamped = do_transform_point(self.last_ball, trans)
+
+            x = point_in_target.point.x
+            y = point_in_target.point.y
         except tf2_ros.TransformException as ex:
             # If the transform is not available (e.g., startup delay), log a warning and stop.
-            self.get_logger().warn(f"Waiting for transform 'odom' -> 'base_link': {ex}")
+            self.get_logger().warn(f"Waiting for transform '{self.last_ball.header.frame_id}' -> 'base_link': {ex}")
             self.cmd_pub.publish(twist) # Send zero velocity (stop)
             return # Exit the control loop this iteration
         # --- END TRY/EXCEPT BLOCK ---
@@ -101,11 +111,11 @@ class CircleTheBall(Node):
 
         # Distance control: keep ball at target_distance
         dist_error = x - self.target_distance      # positive if ball is farther away
-        v_forward = self.k_dist * dist_error * -1  # move forward if ball is far
+        v_forward = self.k_dist * dist_error  # move forward if ball is far
 
         # Centering control: yaw to drive x -> 0
-        yaw_error = y                              # positive if ball is to the right
-        w_yaw = self.k_yaw * yaw_error * -1        # turn toward ball
+        yaw_error = y                              # positive if ball is to the left
+        w_yaw = self.k_yaw * yaw_error        # turn toward ball
 
         # Clamp speeds
         if v_forward > self.max_linear:
@@ -120,9 +130,17 @@ class CircleTheBall(Node):
 
         twist.linear.x = float(v_forward)
         twist.angular.z = float(w_yaw)
-        # twist.linear.y = float(0.1)
+        twist.linear.y = float(0.1)
 
-        self.get_logger().info(twist)
+        self.get_logger().info(f'Goal Point Stamp Transformed Output:\n'
+            f'  Point [m]: X={point_in_target.point.x:.3f}, Y={point_in_target.point.y:.3f}, Z={point_in_target.point.z:.3f}'
+        )
+        # self.get_logger().info(f"Distance error: {dist_error}, Yaw error: {yaw_error}")
+        self.get_logger().info(
+            f'Twist Message Output:\n'
+            f'  Linear [m/s]: X={twist.linear.x:.3f}, Y={twist.linear.y:.3f}, Z={twist.linear.z:.3f}\n'
+            f'  Angular [rad/s]: X={twist.angular.x:.3f}, Y={twist.angular.y:.3f}, Z={twist.angular.z:.3f}'
+        )
 
 
         self.cmd_pub.publish(twist)

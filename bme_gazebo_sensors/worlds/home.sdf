@@ -1959,6 +1959,11 @@
       <static>false</static>
       <self_collide>false</self_collide>
     </model>
+    <include>
+      <uri>file:///home/lj/Desktop/MOGI-ROS/gazebo_models/red_ball_10in</uri>
+      <name>red_ball_10in</name>
+      <pose>2.5543490528006005 -0.75714548363099277 0.12699999843201615 0 0 0</pose>
+    </include>
     <light name='sun' type='directional'>
       <pose>0 0 10 0 0 0</pose>
       <cast_shadows>true</cast_shadows>
