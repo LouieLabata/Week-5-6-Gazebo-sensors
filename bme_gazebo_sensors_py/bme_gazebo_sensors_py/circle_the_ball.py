@@ -27,12 +27,14 @@ class CircleTheBall(Node):
         self.declare_parameter('k_yaw', 1.2)             # gain for centering
         self.declare_parameter('max_linear', 0.4)
         self.declare_parameter('max_angular', 1.0)
+        self.declare_parameter('strafe', 0.3)
 
         self.target_distance = self.get_parameter('target_distance').value
         self.k_dist = self.get_parameter('k_dist').value
         self.k_yaw = self.get_parameter('k_yaw').value
         self.max_linear = self.get_parameter('max_linear').value
         self.max_angular = self.get_parameter('max_angular').value
+        self.strafe = self.get_parameter('strafe').value
 
         # Last ball pose
         self.last_ball = None
@@ -130,7 +132,7 @@ class CircleTheBall(Node):
 
         twist.linear.x = float(v_forward)
         twist.angular.z = float(w_yaw)
-        twist.linear.y = float(0.1)
+        twist.linear.y = float(self.strafe)
 
         self.get_logger().info(f'Goal Point Stamp Transformed Output:\n'
             f'  Point [m]: X={point_in_target.point.x:.3f}, Y={point_in_target.point.y:.3f}, Z={point_in_target.point.z:.3f}'
