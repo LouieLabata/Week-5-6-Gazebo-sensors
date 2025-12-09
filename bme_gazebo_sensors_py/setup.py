@@ -24,6 +24,7 @@ setup(
             'gps_waypoint_follower = bme_gazebo_sensors_py.gps_waypoint_follower:main',
             'chase_the_ball = bme_gazebo_sensors_py.chase_the_ball:main',
             'red_ball_detector = bme_gazebo_sensors_py.red_ball_detector:main',
+            'circle_the_ball = bme_gazebo_sensors_py.circle_the_ball:main',
         ],
     },
 )

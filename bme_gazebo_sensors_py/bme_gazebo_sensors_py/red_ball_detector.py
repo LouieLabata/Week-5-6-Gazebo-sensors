@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 
-class TennisBallDetector(Node):
+class RedBallDetector(Node):
     def __init__(self):
         super().__init__('red_ball_detector')
 
@@ -104,7 +104,7 @@ class TennisBallDetector(Node):
             self.get_logger().warn(f'color cv_bridge error: {e}')
             return
         
-        self.get_logger().info('Trying to detect ball')
+        # self.get_logger().debug('Trying to detect ball')
 
 
         # Detect ball (in 2D pixels)
@@ -112,7 +112,7 @@ class TennisBallDetector(Node):
         if not success:
             return
 
-        self.get_logger().info('Detected ball')
+        # self.get_logger().debug('Detected ball')
 
         # Need depth + intrinsics to compute 3D
         if self.latest_depth is None:
@@ -120,7 +120,7 @@ class TennisBallDetector(Node):
         if self.fx is None or self.fy is None:
             return
         
-        self.get_logger().info('Got depth image and camerea instrinics')
+        # self.get_logger().debug('Got depth image and camerea instrinics')
 
 
         h, w = self.latest_depth.shape
@@ -237,7 +237,7 @@ class TennisBallDetector(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    node = TennisBallDetector()
+    node = RedBallDetector()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

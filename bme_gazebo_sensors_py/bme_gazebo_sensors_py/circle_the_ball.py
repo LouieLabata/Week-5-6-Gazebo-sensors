@@ -1,210 +1,142 @@
 import rclpy
 from rclpy.node import Node
-from sensor_msgs.msg import Image
-from cv_bridge import CvBridge
-from geometry_msgs.msg import Twist
-import cv2
+from geometry_msgs.msg import PointStamped, Twist
+import tf2_ros
+from tf2_geometry_msgs.tf2_geometry_msgs import do_transform_pose
 import numpy as np
-import threading
+import transforms3d.euler as euler
 
-class ImageSubscriber(Node):
+
+class CircleTheBall(Node):
+    """
+    Subscribes: /red_ball_point (geometry_msgs/PointStamped) in odom frame
+    Publishes:  /cmd_vel   (geometry_msgs/Twist)
+
+    Goal:
+      - Keep the red ball centered horizontally in the image (x ≈ 0)
+      - Keep the ball at a roughly constant depth (z ≈ target_distance)
+      - Publish at a fixed rate so /cmd_vel is always visible
+    """
+
     def __init__(self):
-        super().__init__('image_subscriber')
-        
-        # Create a subscriber with a queue size of 1 to only keep the last frame
-        self.subscription = self.create_subscription(
-            Image,
-            'camera/image',
-            self.image_callback,
-            1  # Queue size of 1
+        super().__init__('circle_the_ball')
+
+        # Parameters
+        self.declare_parameter('target_distance', 1.0)   # meters
+        self.declare_parameter('k_dist', 0.8)            # gain for distance
+        self.declare_parameter('k_yaw', 1.2)             # gain for centering
+        self.declare_parameter('max_linear', 0.4)
+        self.declare_parameter('max_angular', 1.0)
+
+        self.target_distance = self.get_parameter('target_distance').value
+        self.k_dist = self.get_parameter('k_dist').value
+        self.k_yaw = self.get_parameter('k_yaw').value
+        self.max_linear = self.get_parameter('max_linear').value
+        self.max_angular = self.get_parameter('max_angular').value
+
+        # Last ball pose
+        self.last_ball = None
+        self.last_ball_time = None
+        self.ball_timeout = 1.0  # seconds
+
+        # Publisher: /cmd_vel
+        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+
+        # Subscriber: /ball_pose from your camera_listener
+        self.ball_sub = self.create_subscription(
+            PointStamped,
+            '/red_ball_point',
+            self.red_ball_callback,
+            10
         )
+
+        # TF Setup
+
+        self.tf_buffer = tf2_ros.Buffer()
+        self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+
+        # Control loop timer (20 Hz)
+        self.timer = self.create_timer(0.05, self.control_loop)
+
+        self.get_logger().info('circle_the_ball started: listening to /red_ball_point and publishing /cmd_vel')
+
+    def red_ball_callback(self, msg: PointStamped):
+        self.last_ball = msg
+        self.last_ball_time = self.get_clock().now()
+
+    def control_loop(self):
+        twist = Twist()
+
+        # If we haven’t seen the ball recently, stop the robot
+        now = self.get_clock().now()
+        if self.last_ball is None or self.last_ball_time is None:
+            self.cmd_pub.publish(twist)
+            return
+
+        dt = (now - self.last_ball_time).nanoseconds * 1e-9
+        if dt > self.ball_timeout:
+            # Ball lost: stop
+            self.cmd_pub.publish(twist)
+            return
         
-        # Create a subscriber with a queue size of 1 to only keep the last frame
-        self.subscription = self.create_subscription(
-            Image,
-            'camera/image',
-            self.image_callback,
-            1  # Queue size of 1
-        )
 
-        self.publisher = self.create_publisher(Twist, 'cmd_vel', 10)
-        
-        # Initialize CvBridge
-        self.bridge = CvBridge()
-        
-        # Variable to store the latest frame
-        self.latest_frame = None
-        self.frame_lock = threading.Lock()  # Lock to ensure thread safety
-        
-        # Flag to control the display loop
-        self.running = True
+        # --- START TRY/EXCEPT BLOCK FOR TF LOOKUP ---
+        try:
+            # Transform point coords from Odom frame to Base Link:
+            #  x: forward, y: left, z: up
+            # We'll use:
+            #   x - forward for depth
+            #   y - for left right centering
 
-        # Start a separate thread for spinning (to ensure image_callback keeps receiving new frames)
-        self.spin_thread = threading.Thread(target=self.spin_thread_func)
-        self.spin_thread.start()
+            trans = self.tf_buffer.lookup_transform('base_link', 'odom', rclpy.time.Time()).transform
+            x = trans.translation.x
+            y = trans.translation.y
+        except tf2_ros.TransformException as ex:
+            # If the transform is not available (e.g., startup delay), log a warning and stop.
+            self.get_logger().warn(f"Waiting for transform 'odom' -> 'base_link': {ex}")
+            self.cmd_pub.publish(twist) # Send zero velocity (stop)
+            return # Exit the control loop this iteration
+        # --- END TRY/EXCEPT BLOCK ---
 
 
-    def spin_thread_func(self):
-        """Separate thread function for rclpy spinning."""
-        while rclpy.ok() and self.running:
-            rclpy.spin_once(self, timeout_sec=0.05)
+        # Distance control: keep ball at target_distance
+        dist_error = x - self.target_distance      # positive if ball is farther away
+        v_forward = self.k_dist * dist_error * -1  # move forward if ball is far
 
-    def image_callback(self, msg):
-        """Callback function to receive and store the latest frame."""
-        # Convert ROS Image message to OpenCV format and store it
-        with self.frame_lock:
-            self.latest_frame = self.bridge.imgmsg_to_cv2(msg, "bgr8")
+        # Centering control: yaw to drive x -> 0
+        yaw_error = y                              # positive if ball is to the right
+        w_yaw = self.k_yaw * yaw_error * -1        # turn toward ball
 
-    # Add small images to the top row of the main image
-    def add_small_pictures(self, img, small_images, size=(80, 60)):
+        # Clamp speeds
+        if v_forward > self.max_linear:
+            v_forward = self.max_linear
+        if v_forward < -self.max_linear:
+            v_forward = -self.max_linear
 
-        x_base_offset = 20
-        y_base_offset = 10
+        if w_yaw > self.max_angular:
+            w_yaw = self.max_angular
+        if w_yaw < -self.max_angular:
+            w_yaw = -self.max_angular
 
-        x_offset = x_base_offset
-        y_offset = y_base_offset
+        twist.linear.x = float(v_forward)
+        twist.angular.z = float(w_yaw)
+        # twist.linear.y = float(0.1)
 
-        for small in small_images:
-            small = cv2.resize(small, size)
-            if len(small.shape) == 2:
-                small = np.dstack((small, small, small))
-
-            img[y_offset: y_offset + size[1], x_offset: x_offset + size[0]] = small
-
-            x_offset += size[0] + x_base_offset
-        return img
-
-    def display_image(self):
-        """Main loop to process and display the latest frame."""
-        # Create a single OpenCV window
-        cv2.namedWindow("frame", cv2.WINDOW_NORMAL)
-        cv2.resizeWindow("frame", 800,600)
-
-        while rclpy.ok():
-            # Check if there is a new frame available
-            if self.latest_frame is not None:
-
-                # Process the current image
-                mask, contour, crosshair = self.process_image(self.latest_frame)
-                result = self.add_small_pictures(self.latest_frame, [mask, contour, crosshair])
+        self.get_logger().info(twist)
 
 
-                # Show the latest frame
-                cv2.imshow("frame", self.latest_frame)
-                self.latest_frame = None  # Clear the frame after displaying
+        self.cmd_pub.publish(twist)
 
-            # Check for quit key
-            if cv2.waitKey(1) & 0xFF == ord('q'):
-                self.running = False
-                break
-
-            # rclpy.spin_once(self, timeout_sec=0.05)
-
-        # Close OpenCV window after quitting
-        cv2.destroyAllWindows()
-        self.running = False
-
-    def process_image(self, img):
-        """Image processing task."""
-        msg = Twist()
-        msg.linear.x = 0.0
-        msg.linear.y = 0.0
-        msg.linear.z = 0.0
-        msg.angular.x = 0.0
-        msg.angular.y = 0.0
-        msg.angular.z = 0.0
-
-        rows,cols = img.shape[:2]
-
-        R,G,B = self.convert2rgb(img)
-
-        redMask = self.threshold_binary(R, (220, 255))
-        stackedMask = np.dstack((redMask, redMask, redMask))
-        contourMask = stackedMask.copy()
-        crosshairMask = stackedMask.copy()
-
-        # return value of findContours depends on OpenCV version
-        (contours, hierarchy) = cv2.findContours(redMask.copy(), 1, cv2.CHAIN_APPROX_NONE)
-
-        # Find the biggest contour (if detected)
-        if len(contours) > 0:
-            
-            c = max(contours, key=cv2.contourArea)
-            M = cv2.moments(c)
-
-            # Make sure that "m00" won't cause ZeroDivisionError: float division by zero
-            if M["m00"] != 0:
-                cx = int(M["m10"] / M["m00"])
-                cy = int(M["m01"] / M["m00"])
-            else:
-                cx, cy = 0, 0
-
-            # Show contour and centroid
-            cv2.drawContours(contourMask, contours, -1, (0,255,0), 10)
-            cv2.circle(contourMask, (cx, cy), 5, (0, 255, 0), -1)
-
-            # Show crosshair and difference from middle point
-            cv2.line(crosshairMask,(cx,0),(cx,rows),(0,0,255),10)
-            cv2.line(crosshairMask,(0,cy),(cols,cy),(0,0,255),10)
-            cv2.line(crosshairMask,(int(cols/2),0),(int(cols/2),rows),(255,0,0),10)
-
-            # Chase the ball
-            if abs(cols/2 - cx) > 20:
-                msg.linear.x = 0.0
-                if cols/2 > cx:
-                    msg.angular.z = 0.2
-                else:
-                    msg.angular.z = -0.2
-
-            else:
-                msg.linear.x = 0.2
-                msg.angular.z = 0.0
-
-        else:
-            msg.linear.x = 0.0
-            msg.angular.z = 0.0
-
-        # Publish cmd_vel
-        self.publisher.publish(msg)
-
-        # Return processed frames
-        return redMask, contourMask, crosshairMask
-
-    # Convert to RGB channels
-    def convert2rgb(self, img):
-        R = img[:, :, 2]
-        G = img[:, :, 1]
-        B = img[:, :, 0]
-
-        return R, G, B
-
-    # Apply threshold and result a binary image
-    def threshold_binary(self, img, thresh=(200, 255)):
-        binary = np.zeros_like(img)
-        binary[(img >= thresh[0]) & (img <= thresh[1])] = 1
-
-        return binary*255
-    
-    def stop(self):
-        """Stop the node and the spin thread."""
-        self.running = False
-        self.spin_thread.join()
 
 def main(args=None):
-
-    print("OpenCV version: %s" % cv2.__version__)
-
     rclpy.init(args=args)
-    node = ImageSubscriber()
-    
+    node = CircleTheBall()
     try:
-        node.display_image()  # Run the display loop
-    except KeyboardInterrupt:
-        pass
+        rclpy.spin(node)
     finally:
-        node.stop()  # Ensure the spin thread and node stop properly
         node.destroy_node()
         rclpy.shutdown()
+
 
 if __name__ == '__main__':
     main()
